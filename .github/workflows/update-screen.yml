@@ -86,9 +86,6 @@ jobs:
           # Update latest_version.txt
           echo "${{ steps.get_latest.outputs.version }}" > latest_version.txt
 
-          # Update screenPkgVer in plg file
-          sed -i 's|<!ENTITY screenPkgVer  "[^"]*">|<!ENTITY screenPkgVer  "'"${{ steps.get_latest.outputs.version }}"'">|' plugin/Screen-for-Unraid.plg
-
           # Update plugin version
           CURRENT_PLG_VER=$(grep -oP '<!ENTITY version\s+"[^"]+">' plugin/Screen-for-Unraid.plg | grep -oP '"[^"]+' | tr -d '"')
           sed -i 's|<!ENTITY version     "[^"]*">|<!ENTITY version     "'"$DATE"'">|' plugin/Screen-for-Unraid.plg
