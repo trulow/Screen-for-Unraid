@@ -86,9 +86,6 @@ jobs:
           # Update latest_version.txt
           echo "${{ steps.get_latest.outputs.version }}" > latest_version.txt
 
-          # Update screenPkgVer in plg file
-          sed -i 's|<!ENTITY screenPkgVer  "[^"]*">|<!ENTITY screenPkgVer  "'"${{ steps.get_latest.outputs.version }}"'">|' plugin/Screen-for-Unraid.plg
-
           # Update plugin version
           CURRENT_PLG_VER=$(grep -oP '<!ENTITY version\s+"[^"]+">' plugin/Screen-for-Unraid.plg | grep -oP '"[^"]+' | tr -d '"')
           sed -i 's|<!ENTITY version     "[^"]*">|<!ENTITY version     "'"$DATE"'">|' plugin/Screen-for-Unraid.plg
@@ -97,9 +94,13 @@ jobs:
           line=$(grep -n '<CHANGES>' plugin/Screen-for-Unraid.plg | head -1 | cut -d: -f1)
           sed -i "$((line+1))i\\\\n### $DATE\n- Install ${PKG}.txz with automatic checksum validation and mirror fallback\n" plugin/Screen-for-Unraid.plg
 
-          # Add changelog entry in README.md after "# CHANGE LOG:"
-          line=$(grep -n '# CHANGE LOG:' README.md | head -1 | cut -d: -f1)
-          sed -i "$((line+1))i\\\\n    ### $DATE\n        - Install ${PKG}.txz with automatic checksum validation and mirror fallback" README.md
+          # Add changelog entry in README.md after "## Changelog"
+          line=$(grep -n '^## Changelog' README.md | head -1 | cut -d: -f1)
+          if [ -z "$line" ]; then
+            echo "No '## Changelog' heading in README.md"
+            exit 1
+          fi
+          sed -i "$((line+1))i\\\\n### $DATE\n- Install ${PKG}.txz with automatic checksum validation and mirror fallback" README.md
 
           echo "Updated to $PKG.txz (plugin version $DATE)"
 

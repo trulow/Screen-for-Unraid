@@ -3,16 +3,14 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name        "Screen-for-Unraid">
 <!ENTITY author      "trulow">
-<!ENTITY version     "2026.05.17">
+<!ENTITY version     "2026.12.18">
 <!ENTITY launch      "Settings/&name;">
 <!ENTITY pluginURL   "https://raw.githubusercontent.com/trulow/Screen-for-Unraid/main/plugin/Screen-for-Unraid.plg">
 <!ENTITY plgPATH     "/boot/config/plugins/&name;">
 <!ENTITY iconURL     "https://raw.githubusercontent.com/trulow/Screen-for-Unraid/main/plugin-icon.png">
 <!ENTITY iconPATH    "/usr/local/emhttp/plugins/&name;/&name;.png">
 
-<!ENTITY screenPkgVer  "5.0.2">
 <!ENTITY screenArch    "x86_64">
-<!ENTITY screenPkgPattern "screen-&screenPkgVer;-&screenArch;-*.txz">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.11">
@@ -20,11 +18,15 @@
   <ICON>&iconPATH;</ICON>
 
   <CHANGES>
+### 2026.12.18
+- Install whichever screen version Slackware-current lists (screen-5.0.3-x86_64-1.txz today), so a new screen version no longer breaks the install
+- Keep the verified package on the flash and install it when the mirrors are unreachable or no longer list it
+
 ### 2026.07.29
 - Install screen-5.0.2-x86_64-1.txz with automatic checksum validation and mirror fallback
 
 ### 2026.05.17
-- Install the latest available &screenPkgPattern; build with automatic checksum validation and mirror fallback
+- Install the latest available 5.0.1 build with automatic checksum validation and mirror fallback
 
 ### 2026.01.23
 - Install screen-5.0.1-x86_64-1.txz with automatic checksum validation and mirror fallback
@@ -49,7 +51,7 @@
   $installed = trim(shell_exec("plugin version " . escapeshellarg($plgFile) . " 2>/dev/null"));
 
   if ($installed && strpos($installed, "XML file doesn't exist") === false) {
-    if (version_compare($installed, "2026.05.17", ">=")) {
+    if (version_compare($installed, "2026.12.18", ">=")) {
       echo "Installed plugin version ($installed) is up to date.\n";
       exit(0);
     }
@@ -97,83 +99,125 @@ for root in $mirrors; do
   sums_urls="$sums_urls $root/slackware64/CHECKSUMS.md5"
 done
 
+md5_of() {
+  md5sum "$1" 2>/dev/null | awk '{print $1}'
+}
+
+# Pick the screen package the mirror lists (any version, newest build), download and verify it.
+# On success $pkg_path is the verified package on the flash, with its md5 saved next to it.
+fetch_from_mirror() {
+  echo "Downloading checksums"
+  if ! download_first_working "$sums_path" $sums_urls; then
+    echo "Could not download CHECKSUMS.md5 from any mirror"
+    return 1
+  fi
+
+  match_line="$(
+    awk -v arch="&screenArch;" '
+      $2 ~ "(^|/)ap/screen-[0-9][0-9.]*-" arch "-[0-9]+[.]txz$" {
+        path=$2
+        sub(/^\.\//, "", path)
+        file=path
+        sub(/^.*\//, "", file)
+        key=file
+        sub("^screen-", "", key)
+        sub("-" arch "-", "-", key)
+        sub("[.]txz$", "", key)
+        print key, $1, path, file
+      }
+    ' "$sums_path" | sort -V | tail -n 1
+  )"
+
+  if [ -z "$match_line" ]; then
+    echo "Could not find a checksum entry for ap/screen-*-&screenArch;-*.txz"
+    return 1
+  fi
+
+  set -- $match_line
+  expected="$2"
+  pkg_rel_path="$3"
+  pkg_file="$4"
+  pkg_path="&plgPATH;/$pkg_file"
+
+  case "$pkg_rel_path" in
+    slackware64/*)
+      pkg_mirror_path="$pkg_rel_path"
+      ;;
+    ap/*)
+      pkg_mirror_path="slackware64/$pkg_rel_path"
+      ;;
+    *)
+      echo "Unexpected checksum path for $pkg_file: $pkg_rel_path"
+      return 1
+      ;;
+  esac
+
+  pkg_urls=""
+  for root in $mirrors; do
+    pkg_urls="$pkg_urls $root/$pkg_mirror_path"
+  done
+
+  echo "Selected screen package: $pkg_file"
+
+  if [ "$(md5_of "$pkg_path")" = "$expected" ]; then
+    echo "Package already on the flash"
+  else
+    echo "Downloading package"
+    if ! download_first_working "$pkg_path.part" $pkg_urls; then
+      rm -f "$pkg_path.part"
+      echo "Could not download $pkg_file from any mirror"
+      return 1
+    fi
+
+    actual="$(md5_of "$pkg_path.part")"
+    if [ "$actual" != "$expected" ]; then
+      rm -f "$pkg_path.part"
+      echo "Checksum mismatch for $pkg_file"
+      echo "Expected: $expected"
+      echo "Actual:   $actual"
+      return 1
+    fi
+    mv -f "$pkg_path.part" "$pkg_path" || return 1
+  fi
+
+  echo "Checksum verified"
+  if [ "$(cat "$pkg_path.md5" 2>/dev/null)" != "$expected  $pkg_file" ]; then
+    echo "$expected  $pkg_file" > "$pkg_path.md5" || return 1
+  fi
+
+  # Keep only this package and its md5 on the flash
+  find "&plgPATH;" -maxdepth 1 -type f -name "screen-*" ! -name "$pkg_file" ! -name "$pkg_file.md5" -delete 2>/dev/null || true
+}
+
+# Use the package an earlier install kept on the flash, if it still matches its saved md5.
+use_flash_copy() {
+  for pkg_path in "&plgPATH;"/screen-*-&screenArch;-*.txz; do
+    [ -f "$pkg_path.md5" ] || continue
+    if [ "$(md5_of "$pkg_path")" = "$(awk '{print $1}' "$pkg_path.md5")" ]; then
+      echo "Using the package kept on the flash: ${pkg_path##*/} (checksum verified)"
+      return 0
+    fi
+    echo "Ignoring ${pkg_path##*/} on the flash: checksum does not match"
+  done
+  return 1
+}
+
 echo ""
 echo "-----------------------------------------------------------"
 echo " &name; installing"
 echo " Plugin version: &version;"
-echo " Screen package: &screenPkgPattern;"
+echo " Screen package: newest ap/screen-*-&screenArch;-*.txz in slackware64-current"
 echo "-----------------------------------------------------------"
 echo ""
 
-echo "Downloading checksums"
-if ! download_first_working "$sums_path" $sums_urls; then
-  echo "ERROR: Could not download CHECKSUMS.md5 from any mirror"
-  exit 1
-fi
-
-match_line="$(
-  awk -v ver="&screenPkgVer;" -v arch="&screenArch;" '
-    $2 ~ "(^|/)slackware64/ap/screen-" ver "-" arch "-[0-9]+[.]txz$" || $2 ~ "(^|/)ap/screen-" ver "-" arch "-[0-9]+[.]txz$" {
-      path=$2
-      sub(/^\.\//, "", path)
-      file=path
-      sub(/^.*\//, "", file)
-      build=file
-      sub("^screen-" ver "-" arch "-", "", build)
-      sub("[.]txz$", "", build)
-      print build, $1, path, file
-    }
-  ' "$sums_path" | sort -n | tail -n 1
-)"
-
-if [ -z "$match_line" ]; then
-  echo "ERROR: Could not find checksum entry for ap/&screenPkgPattern;"
-  exit 1
-fi
-
-set -- $match_line
-pkg_build="$1"
-expected="$2"
-pkg_rel_path="$3"
-pkg_file="$4"
-pkg_path="&plgPATH;/$pkg_file"
-
-case "$pkg_rel_path" in
-  slackware64/*)
-    pkg_mirror_path="$pkg_rel_path"
-    ;;
-  ap/*)
-    pkg_mirror_path="slackware64/$pkg_rel_path"
-    ;;
-  *)
-    echo "ERROR: Unexpected checksum path for $pkg_file: $pkg_rel_path"
+if ! fetch_from_mirror; then
+  echo "Falling back to the package kept on the flash"
+  if ! use_flash_copy; then
+    echo "ERROR: No verified screen package on the flash to fall back to"
     exit 1
-    ;;
-esac
-
-pkg_urls=""
-for root in $mirrors; do
-  pkg_urls="$pkg_urls $root/$pkg_mirror_path"
-done
-
-echo "Selected screen package: $pkg_file (build $pkg_build)"
-find "&plgPATH;" -maxdepth 1 -type f -name "screen-*.txz" ! -name "$pkg_file" -delete 2>/dev/null || true
-
-echo "Downloading package"
-if ! download_first_working "$pkg_path" $pkg_urls; then
-  echo "ERROR: Could not download $pkg_file from any mirror"
-  exit 1
+  fi
 fi
 
-actual="$(md5sum "$pkg_path" | awk '{print $1}')"
-if [ "$actual" != "$expected" ]; then
-  echo "ERROR: Checksum mismatch for $pkg_file"
-  echo "Expected: $expected"
-  echo "Actual:   $actual"
-  exit 1
-fi
-
-echo "Checksum verified"
 upgradepkg --install-new --reinstall "$pkg_path"
 
 echo ""

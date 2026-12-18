@@ -45,6 +45,10 @@ https://slackware.pkgs.org/current/slackware-x86_64/
 
 ## Changelog
 
+### 2026.12.18
+- Install whichever screen version Slackware-current lists (screen-5.0.3-x86_64-1.txz today), so a new screen version no longer breaks the install
+- Keep the verified package on the flash and install it when the mirrors are unreachable or no longer list it
+
 ### 2026.07.29
 - Install screen-5.0.2-x86_64-1.txz with automatic checksum validation and mirror fallback
 
